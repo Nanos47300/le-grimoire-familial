@@ -1,0 +1,64 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Console-managed invitations: access/{uid} with active: true.
+    // Shared records hold recipes and author names. Favorites are per UID.
+    function invited() {
+      return request.auth != null && request.auth.token.email_verified == true
+        && get(/databases/$(database)/documents/access/$(request.auth.uid)).data.active == true;
+    }
+    function validRecord() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['revision', 'operation', 'payload', 'chunks', 'updatedAt'])
+        && d.revision is int && d.revision > 0
+        && d.updatedAt == request.time
+        && d.operation is string && d.operation.size() == 36
+        && d.payload is string && d.payload.size() <= 150000
+        && d.chunks is int && d.chunks >= 0 && d.chunks <= 16;
+    }
+    function newRecord() {
+      return validRecord() && request.resource.data.revision == 1;
+    }
+    function nextRecord() {
+      return validRecord() && request.resource.data.revision == resource.data.revision + 1;
+    }
+    match /access/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+    }
+    match /shared/family/records/{id} {
+      allow read: if invited();
+      allow create: if invited() && newRecord();
+      allow update: if invited() && nextRecord();
+      match /chunks/{chunk} {
+        function parent() {
+          return /databases/$(database)/documents/shared/family/records/$(id);
+        }
+        function parentChanged() {
+          return getAfter(parent()).data.revision == (exists(parent()) ? get(parent()).data.revision + 1 : 1);
+        }
+        allow get: if invited();
+        allow create, update: if invited()
+          && request.resource.data.keys().hasOnly(['data'])
+          && request.resource.data.data is bytes
+          && request.resource.data.data.size() <= 393216
+          && chunk.matches('[0-9]|1[0-5]')
+          && parentChanged()
+          && int(chunk) < getAfter(parent()).data.chunks;
+        allow delete: if invited() && parentChanged()
+          && chunk.matches('[0-9]|1[0-5]')
+          && int(chunk) >= getAfter(parent()).data.chunks;
+      }
+    }
+    match /personal/{uid}/records/{id} {
+      function owner() {
+        return invited() && request.auth.uid == uid;
+      }
+      function validFavorite() {
+        return request.resource.data.chunks == 0 && request.resource.data.payload in ['true', 'false'];
+      }
+      allow read: if owner();
+      allow create: if owner() && newRecord() && validFavorite();
+      allow update: if owner() && nextRecord() && validFavorite();
+    }
+  }
+}
