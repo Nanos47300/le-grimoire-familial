@@ -36,7 +36,7 @@ const server = createServer(async (req, res) => {
   }
   let content = await readFile(new URL('../' + file, import.meta.url));
   if (file === 'sync.js') {
-    content = content.toString().replace('await auth.authStateReady();', `
+    content = content.toString().replace('await client.authSdk.signInWithPopup(client.auth, provider);', 'await client.authSdk.signInWithEmailAndPassword(client.auth, globalThis.testEmail, globalThis.testPassword);').replace('await auth.authStateReady();', `
       authSdk.connectAuthEmulator(auth, '${auth}', { disableWarnings: true });
       fs.connectFirestoreEmulator(fs.getFirestore(client), '127.0.0.1', 8080);
       await auth.authStateReady();
@@ -60,14 +60,16 @@ try {
   const second = await mobile.newPage();
   const title = 'Recette fictive ' + crypto.randomUUID();
   const visible = (page, selector, text) => page.locator(selector).filter({ hasText: text }).first().waitFor();
-  const settings = page => page.locator('nav [data-view=settings]').click();
+  const settings = page => page.locator('#deviceSettings').click();
+  const selectProfile = async page => {
+    await page.locator('#profileChoices button').filter({ hasText: 'Arnaud' }).click();
+  };
   const recipes = page => page.locator('nav [data-view=recipes]').click();
   const synchronized = page => visible(page, '#syncStatus', 'Bibliothèque synchronisée.');
   async function login(page, email) {
     await settings(page);
-    await page.locator('#syncEmail').fill(email);
-    await page.locator('#syncPassword').fill(password);
-    await page.locator('#syncLogin button[type=submit]').click();
+    await page.evaluate(({email,password})=>{globalThis.testEmail=email;globalThis.testPassword=password},{email,password});
+    await page.locator('#authorizeDevice').click();
     await synchronized(page);
   }
   async function open(page) {
@@ -82,6 +84,7 @@ try {
   }
 
   await Promise.all([first.goto(url), second.goto(url)]);
+  await Promise.all([selectProfile(first),selectProfile(second)]);
   await first.locator('nav [data-view=edit]').click();
   await first.locator('#name').fill(title);
   await first.locator('#mediaInput').setInputFiles(fileURLToPath(new URL('../icon-192.png', import.meta.url)));
@@ -90,6 +93,7 @@ try {
   await first.getByRole('button', { name: '♡ Favori' }).click();
   await first.getByRole('button', { name: '♥ Favori' }).waitFor();
   await settings(first);
+  await first.locator('nav [data-view=profiles]').click();
   await first.locator('#familyInput').fill('Membre fictif');
   await first.locator('#saveFamily').click();
   await login(first, await createInvite());
@@ -112,6 +116,7 @@ try {
   await first.getByRole('button', { name: '♥ Favori' }).waitFor();
   await edit(first, 'Version hors ligne');
   await first.reload();
+  await selectProfile(first);
   await open(first);
   await visible(first, '#detailContent', 'Version hors ligne');
   await edit(second, 'Version de l’autre compte');

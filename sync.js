@@ -316,6 +316,27 @@ export async function connect(onChange, onStatus, classics = []) {
     get active() { return Boolean(uid); },
     get ready() { return ready; },
     entries, stage, sync,
+    async authorizeGoogle() {
+      if (uid || switching) return;
+      switching = true;
+      let client;
+      try {
+        client = await backend();
+        await client.authSdk.setPersistence(client.auth, client.authSdk.browserLocalPersistence);
+        const provider = new client.authSdk.GoogleAuthProvider();
+        provider.setCustomParameters({prompt: 'select_account'});
+        await client.authSdk.signInWithPopup(client.auth, provider);
+        const owner = await checkAccess(client);
+        db = await openWorkspace(owner);
+        localStorage.setItem(accountKey, owner);
+        uid = owner;
+      } catch (error) {
+        if (client && !uid) await client.authSdk.signOut(client.auth).catch(()=>{});
+        throw error;
+      } finally { switching = false; }
+      await onChange();
+      await sync();
+    },
     async testDrive() {
       if (!uid || switching || config.projectId !== 'le-grimoire-des-seguis') throw Error('Connecte-toi au Grimoire familial.');
       const client = await backend();

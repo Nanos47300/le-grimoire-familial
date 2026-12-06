@@ -1,12 +1,12 @@
 # Le Grimoire familial
 
-L’application installable est hébergée sur [GitHub Pages](https://nanos47300.github.io/le-grimoire-familial/). La bibliothèque utilise le projet Firebase Spark `le-grimoire-des-seguis` et sa base Firestore européenne.
+L’application installable est hébergée sur [legrimoiresegui.web.app](https://legrimoiresegui.web.app). La bibliothèque utilise le projet Firebase Spark `le-grimoire-des-seguis` et sa base Firestore européenne.
 
 ## Inviter une personne
 
 1. Dans [Firebase Authentication](https://console.firebase.google.com/project/le-grimoire-des-seguis/authentication/users), crée son compte avec son adresse et un mot de passe temporaire. Recopie l’UID de ce compte.
 2. Dans [Firestore](https://console.firebase.google.com/project/le-grimoire-des-seguis/firestore/databases/-default-/data), crée le document `access/<UID>` avec le champ booléen `active` à `true`. La liste des invités se gère depuis la console. L’application ne propose pas d’inscription autonome ; les règles Firestore refusent les comptes non invités.
-3. La personne ouvre **Famille** dans le Grimoire et utilise **Recevoir le lien de vérification** avec ses identifiants. Après ouverture du lien, elle se connecte sur PC et sur Android avec le même compte. Elle peut choisir son propre mot de passe avec **Mot de passe oublié**.
+3. Active le fournisseur Google dans Firebase Authentication et ajoute le domaine `legrimoiresegui.web.app` aux domaines autorisés. La personne choisit un profil au démarrage puis ouvre **Appareil et synchronisation** > **Autoriser avec Google**, avec un compte Google invité. L'UID effectif du compte Google doit disposer du document d'invitation décrit ci-dessus. L'autorisation est mémorisée dans le navigateur. Les profils sont des identités d'affichage, pas des comptes de sécurité : changer de profil ne change pas le compte Firebase ni ses favoris.
 
 Pour révoquer un accès, mets `active` à `false` et désactive le compte. La révocation coupe l’accès en ligne. Les fichiers déjà exportés et les données déjà téléchargées sur un appareil restent sur cet appareil.
 
