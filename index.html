@@ -19,6 +19,7 @@
   <p>Les recettes, médias et prénoms sont partagés avec les invités. Les favoris sont personnels.</p>
   <p>Au-delà de 6 Mio de médias, la recette reste sur cet appareil jusqu’à ce que sa taille soit réduite.</p>
   <div class="row"><button id="syncNow">Synchroniser</button><button id="syncMigrate">Copier les recettes locales</button><button id="syncLogout">Se déconnecter</button></div>
+  <div class="row"><button id="driveTest" type="button">Tester Google Drive</button></div><p id="driveStatus" role="status" class="muted">Test de la passerelle, sans modifier les recettes existantes.</p>
   <div id="syncPending"></div>
 </div></div><div class="panel"><h3>Sauvegarde et transfert</h3><p>Exporte tes recettes et médias dans un fichier de sauvegarde. Tu peux le transférer à un proche ou le réimporter sur un autre appareil. Une importation ajoute les recettes ou met à jour celles ayant le même identifiant.</p><div class="row"><button id="export" class="primary">Exporter mes recettes</button><button id="importButton">Importer une sauvegarde</button><input id="importInput" type="file" accept=".json,application/json" hidden></div><p class="muted">Attention : les vidéos peuvent rendre le fichier très volumineux. Effacer les données du navigateur peut supprimer tes recettes.</p></div></section></main><footer>Le Grimoire familial · Bibliothèque familiale</footer>
 <script>
@@ -128,6 +129,14 @@ $('syncReset').onclick=e=>syncAction(e.currentTarget,async()=>{
   if($('syncEmail').reportValidity())await shared.resetPassword($('syncEmail').value);
 });
 $('syncNow').onclick=e=>syncAction(e.currentTarget,()=>shared.sync());
+$('driveTest').onclick=async e=>{
+  const button=e.currentTarget;
+  button.disabled=true;
+  $('driveStatus').textContent='Test Drive en cours…';
+  try { $('driveStatus').textContent=await shared.testDrive(); }
+  catch (error) { $('driveStatus').textContent=error.message; }
+  finally { button.disabled=false; }
+};
 $('syncLogout').onclick=e=>syncAction(e.currentTarget,async()=>{
   await shared.logout();syncMessage('Mode local. Les données de cet espace restent sur cet appareil.');
 });

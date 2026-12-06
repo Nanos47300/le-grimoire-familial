@@ -1,5 +1,23 @@
 import config from './firebase-config.js';
 
+const DRIVE_URL = 'https://script.google.com/macros/s/AKfycbzZ4t-_uaJrVqcHnB3G84Z7l16dfU81y5yTCsZjqIkqp5i9L8bW26WKATUi71LqjNtU/exec';
+
+async function driveRequest(data) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 45000);
+  try {
+    const response = await fetch(DRIVE_URL, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify(data), credentials: 'omit', signal: controller.signal,
+      cache: 'no-store', redirect: 'follow'
+    });
+    if (!response.ok) throw Error('HTTP ' + response.status);
+    return await response.json();
+  } catch {
+    throw Error('Passerelle Drive inaccessible depuis ce navigateur. Vérifie le déploiement et les autorisations.');
+  } finally { clearTimeout(timeout); }
+}
+
 const CHUNK_SIZE = 384 * 1024;
 const MAX_CHUNKS = 16;
 const MAX_MEDIA = CHUNK_SIZE * MAX_CHUNKS;
@@ -298,6 +316,27 @@ export async function connect(onChange, onStatus, classics = []) {
     get active() { return Boolean(uid); },
     get ready() { return ready; },
     entries, stage, sync,
+    async testDrive() {
+      if (!uid || switching || config.projectId !== 'le-grimoire-des-seguis') throw Error('Connecte-toi au Grimoire familial.');
+      const client = await backend();
+      if (await checkAccess(client) !== uid) throw Error('Compte incorrect.');
+      const denied = await driveRequest({ action: 'ping' });
+      if (denied.ok !== false || denied.erreur !== 'Accès refusé') throw Error('Test de sécurité Drive non validé.');
+      const token = await client.auth.currentUser.getIdToken();
+      const request = async data => {
+        const result = await driveRequest({ ...data, token });
+        if (result.ok !== true) throw Error('Drive : ' + String(result.erreur || 'réponse invalide'));
+        return result;
+      };
+      await request({ action: 'ping' });
+      const recette = '_test-passerelle';
+      const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+      const uploaded = await request({ action: 'upload', recette, nom: 'test.png', mime: 'image/png', base64 });
+      if (typeof uploaded.media !== 'string' || uploaded.taille !== atob(base64).length) throw Error('Enregistrement Drive non validé.');
+      const downloaded = await request({ action: 'download', recette, media: uploaded.media });
+      if (downloaded.mime !== 'image/png' || downloaded.base64 !== base64) throw Error('Le fichier relu est différent de l’original.');
+      return 'Drive : accès protégé, envoi et lecture vérifiés. Image de test dans Recettes/_test-passerelle.';
+    },
     async resetPassword(email) {
       const { auth, authSdk } = await backend();
       await authSdk.sendPasswordResetEmail(auth, email);
