@@ -90,6 +90,10 @@ export async function connect(onChange, onStatus, classics = []) {
   let db = uid ? await openWorkspace(uid) : null;
   let backendPromise;
   let running;
+  let rerun = false;
+  let listenerOwner = null;
+  let unsubscribers = [];
+  let remoteTimer = null;
   let switching = false;
   let ready = false;
   const cursors = new Map();
@@ -245,12 +249,42 @@ export async function connect(onChange, onStatus, classics = []) {
     }
   }
 
+  function stopListeners() {
+    clearTimeout(remoteTimer);
+    remoteTimer = null;
+    for (const unsubscribe of unsubscribers) unsubscribe();
+    unsubscribers = [];
+    listenerOwner = null;
+  }
+
+  function listenForChanges(client, owner) {
+    if (listenerOwner === owner) return;
+    stopListeners();
+    listenerOwner = owner;
+    const {fs, cloud} = client;
+    const changed = snapshot => {
+      if (switching || uid !== owner || snapshot.metadata.fromCache || !snapshot.docChanges().length) return;
+      clearTimeout(remoteTimer);
+      remoteTimer = setTimeout(() => {
+        remoteTimer = null;
+        if (uid === owner && !switching) void sync();
+      }, 400);
+    };
+    const failed = () => {
+      if (listenerOwner === owner) stopListeners();
+    };
+    for (const [scope, id] of [['shared', 'family'], ['personal', owner]]) {
+      unsubscribers.push(fs.onSnapshot(fs.collection(cloud, scope, id, 'records'), changed, failed));
+    }
+  }
+
   async function exchange() {
     if (!uid || switching) return;
     ready = false;
     const client = await backend();
     const owner = await checkAccess(client);
     if (owner !== uid || switching) throw Error('Le compte connecté a changé.');
+    listenForChanges(client, owner);
     for (const row of await entries()) {
       if (!row.pending || row.conflict) continue;
       try {
@@ -289,7 +323,8 @@ export async function connect(onChange, onStatus, classics = []) {
   }
 
   function sync() {
-    if (!uid || switching || running) return running;
+    if (!uid || switching) return running;
+    if (running) { rerun = true; return running; }
     if (!navigator.onLine) {
       ready = false;
       onStatus('Hors ligne. Les modifications restent sur cet appareil.');
@@ -298,15 +333,32 @@ export async function connect(onChange, onStatus, classics = []) {
     onStatus('Synchronisation en cours…');
     const task = () => exchange();
     running = Promise.resolve(navigator.locks ? navigator.locks.request(accountKey, task) : task())
-      .catch(error => onStatus(navigator.onLine ? error.message : 'Hors ligne. Les modifications restent sur cet appareil.'))
+      .catch(error => {
+        ready = false;
+        stopListeners();
+        onStatus(navigator.onLine ? error.message : 'Hors ligne. Les modifications restent sur cet appareil.');
+      })
       .finally(async () => {
-        running = null;
-        await onChange();
+        try { await onChange(); }
+        finally {
+          running = null;
+          if (rerun) {
+            rerun = false;
+            if (uid && !switching && navigator.onLine) queueMicrotask(() => { void sync(); });
+          }
+        }
       });
     return running;
   }
 
   addEventListener('online', sync);
+  addEventListener('offline', () => {
+    ready = false;
+    onStatus('Hors ligne. Copie familiale sur cet appareil ; modifications en attente.');
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && navigator.onLine) void sync();
+  });
   addEventListener('storage', event => {
     if (event.key === accountKey && event.newValue !== uid) location.reload();
   });
@@ -382,6 +434,8 @@ export async function connect(onChange, onStatus, classics = []) {
     async logout() {
       switching = true;
       try {
+        stopListeners();
+        rerun = false;
         await running;
         const previous = uid;
         uid = null;
