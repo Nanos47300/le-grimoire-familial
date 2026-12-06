@@ -1,6 +1,8 @@
 export default {
-  "apiKey": "AIzaSyAyYyIF72AbDzDwLp7rCIdoQuVDf5kNgBE",
-  "authDomain": "grimoire-familial-nanos47300.firebaseapp.com",
-  "projectId": "grimoire-familial-nanos47300",
-  "appId": "1:733613360163:web:a9ddf64eae3a0ae0891d96"
+  "apiKey": "AIzaSyDPjdOaYOH0hm_m68trFDKr6oUk9ZraP9o",
+  "authDomain": "le-grimoire-des-seguis.firebaseapp.com",
+  "projectId": "le-grimoire-des-seguis",
+  "storageBucket": "le-grimoire-des-seguis.firebasestorage.app",
+  "messagingSenderId": "327751977357",
+  "appId": "1:327751977357:web:55c202437bf7bd026015c4"
 };
