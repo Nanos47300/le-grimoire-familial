@@ -66,7 +66,7 @@ function unpack(key, json, chunks) {
   return { ...value, id: key.slice(2), media };
 }
 
-export async function connect(onChange, onStatus) {
+export async function connect(onChange, onStatus, classics = []) {
   if (!config) return null;
   let uid = localStorage.getItem(accountKey);
   let db = uid ? await openWorkspace(uid) : null;
@@ -243,6 +243,28 @@ export async function connect(onChange, onStatus) {
       }
     }
     await pull(client, owner);
+    // Initialisation non destructive : un document existant, même supprimé
+    // (payload null), n'est jamais remplacé par une recette de départ.
+    const known = new Set((await entries()).map(row => row.key));
+    const defaults = classics.filter(recipe => !known.has('r:' + recipe.id));
+    if (defaults.length) {
+      const { fs, cloud } = client;
+      const candidates = await Promise.all(defaults.map(async ({favorite, ...recipe}) => ({
+        ref: refFor(client, 'r:' + recipe.id, owner),
+        payload: (await pack('r:' + recipe.id, recipe)).json,
+        operation: crypto.randomUUID()
+      })));
+      await fs.runTransaction(cloud, async tx => {
+        const snapshots = await Promise.all(candidates.map(candidate => tx.get(candidate.ref)));
+        for (const [i, candidate] of candidates.entries()) {
+          if (!snapshots[i].exists()) tx.set(candidate.ref, {
+            revision: 1, operation: candidate.operation, payload: candidate.payload,
+            chunks: 0, updatedAt: fs.serverTimestamp()
+          });
+        }
+      });
+      await pull(client, owner);
+    }
     ready = true;
     const pending = (await entries()).filter(row => row.pending);
     onStatus(pending.length ? pending.length + ' modification(s) en attente.' : 'Bibliothèque synchronisée.');
