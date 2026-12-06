@@ -18,6 +18,69 @@ async function driveRequest(data) {
   } finally { clearTimeout(timeout); }
 }
 
+const DRIVE_MAX = 8 * 1024 * 1024;
+const DRIVE_MIME = /^(?:image\/(?:jpeg|png|webp|gif|heic|heif|avif)|video\/(?:mp4|webm|quicktime))$/;
+const DRIVE_ID = /^[a-f0-9]{64}_[a-zA-Z0-9._-]{1,100}$/;
+const driveEnabled = config?.projectId === 'le-grimoire-des-seguis';
+async function digest(bytes) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2,'0')).join('');
+}
+async function driveFolder(key) {
+  const id = key.slice(2);
+  return /^[a-zA-Z0-9_-]{1,190}$/.test(id) ? id : 'recipe-' + await digest(new TextEncoder().encode(id));
+}
+function encodeBase64(bytes) {
+  const parts = [];
+  for (let i=0;i<bytes.length;i+=32768) parts.push(String.fromCharCode(...bytes.subarray(i,i+32768)));
+  return btoa(parts.join(''));
+}
+function checkedJson(payload) {
+  const json=JSON.stringify(payload);
+  if(new TextEncoder().encode(json).length>150000) throw Error('Le texte est trop long pour être synchronisé.');
+  return json;
+}
+async function authenticatedDrive(client, data) {
+  const user=client.auth.currentUser;
+  if(!user) throw Error('Reconnecte cet appareil pour accéder aux médias.');
+  const result=await driveRequest({...data,token:await user.getIdToken()});
+  if(result.ok!==true) throw Error('Drive : '+String(result.erreur||'réponse invalide'));
+  return result;
+}
+async function packDrive(client,key,value) {
+  if(!driveEnabled || !key.startsWith('r:') || !value) return pack(key,value);
+  const {mediaStorage, ...recipe}=value;
+  if(!recipe.media.length) return pack(key,recipe);
+  for(const item of recipe.media) {
+    if(!DRIVE_MIME.test(item.type)) throw Error('Format non accepté par Drive : '+item.type+'. Utilise JPEG, PNG, WebP, GIF, HEIC, AVIF, MP4, WebM ou MOV.');
+    if(!item.blob.size || item.blob.size>DRIVE_MAX) throw Error('Le fichier « '+item.name+' » doit être compris entre 1 octet et 8 Mio.');
+  }
+  const recette=await driveFolder(key);
+  const references=[], localMedia=[];
+  for(const item of recipe.media) {
+    const bytes=new Uint8Array(await item.blob.arrayBuffer());
+    const sha256=await digest(bytes);
+    const uploaded=await authenticatedDrive(client,{action:'upload',recette,nom:item.name||'media',mime:item.type,base64:encodeBase64(bytes)});
+    if(typeof uploaded.media!=='string'||!DRIVE_ID.test(uploaded.media)||!uploaded.media.startsWith(sha256+'_')||uploaded.taille!==bytes.length) throw Error('Enregistrement Drive non validé : '+item.name);
+    const downloaded=await authenticatedDrive(client,{action:'download',recette,media:uploaded.media});
+    if(downloaded.mime!==item.type||typeof downloaded.base64!=='string'||downloaded.base64!==encodeBase64(bytes)) throw Error('Vérification Drive impossible : '+item.name);
+    references.push({name:item.name,type:item.type,size:bytes.length,driveId:uploaded.media,sha256});
+    localMedia.push({name:item.name,type:item.type,blob:item.blob});
+  }
+  return {json:checkedJson({...recipe,mediaStorage:'drive-v1',media:references}),chunks:[],storedValue:{...recipe,mediaStorage:'drive-v1',media:localMedia}};
+}
+async function unpackDrive(client,key,value) {
+  if(!Array.isArray(value.media)||typeof value.name!=='string'||!Number.isFinite(value.servings)||value.servings<1||!Array.isArray(value.ingredients)||!value.ingredients.every(i=>['name','quantity','unit'].every(k=>typeof i?.[k]==='string'))) throw Error('Recette distante invalide.');
+  const recette=await driveFolder(key),media=[];
+  for(const item of value.media) {
+    if(typeof item.name!=='string'||!DRIVE_MIME.test(item.type)||!Number.isSafeInteger(item.size)||item.size<1||item.size>DRIVE_MAX||!DRIVE_ID.test(item.driveId)||!(/^[a-f0-9]{64}$/).test(item.sha256)||!item.driveId.startsWith(item.sha256+'_')) throw Error('Référence de média Drive invalide.');
+    const result=await authenticatedDrive(client,{action:'download',recette,media:item.driveId});
+    if(result.mime!==item.type||typeof result.base64!=='string'||result.base64.length>Math.ceil(DRIVE_MAX/3)*4) throw Error('Média Drive invalide.');
+    const bytes=Uint8Array.from(atob(result.base64),c=>c.charCodeAt(0));
+    if(bytes.length!==item.size||await digest(bytes)!==item.sha256) throw Error('Média Drive incomplet ou modifié.');
+    media.push({name:item.name,type:item.type,blob:new Blob([bytes],{type:item.type})});
+  }
+  return {...value,id:key.slice(2),media};
+}
 const CHUNK_SIZE = 384 * 1024;
 const MAX_CHUNKS = 16;
 const MAX_MEDIA = CHUNK_SIZE * MAX_CHUNKS;
@@ -182,7 +245,7 @@ export async function connect(onChange, onStatus, classics = []) {
   async function push(client, owner, row) {
     const { fs, cloud } = client;
     const ref = refFor(client, row.key, owner);
-    const { json, chunks } = await pack(row.key, row.value);
+    const { json, chunks, storedValue } = await packDrive(client, row.key, row.value);
     const result = await fs.runTransaction(cloud, async tx => {
       const current = (await tx.get(ref)).data();
       if (current?.operation === row.operation) return { revision: current.revision };
@@ -204,7 +267,8 @@ export async function connect(onChange, onStatus, classics = []) {
       if (!latest || latest.revision !== row.revision) return;
       if (result.conflict) return { ...latest, conflict: true };
       return {
-        ...latest, revision: result.revision, conflict: false, error: '',
+        ...latest, ...(storedValue && latest.operation===row.operation ? {value:storedValue} : {}),
+        revision: result.revision, conflict: false, error: '',
         pending: latest.operation !== row.operation
       };
     });
@@ -213,6 +277,14 @@ export async function connect(onChange, onStatus, classics = []) {
   async function decode(client, snapshot, key) {
     const { fs } = client;
     const record = snapshot.data();
+    const payload = JSON.parse(record.payload);
+    if(key.startsWith('r:') && payload?.mediaStorage==='drive-v1'){
+      if(record.chunks!==0) throw Error('Stockage média distant incohérent.');
+      const value=await unpackDrive(client,key,payload);
+      const latest=await fs.getDocFromServer(snapshot.ref);
+      if(latest.data()?.revision!==record.revision)throw Error('Médias en cours de modification.');
+      return {key,revision:record.revision,value};
+    }
     const chunks = await Promise.all(Array.from({ length: record.chunks }, async (_, i) => {
       const part = await fs.getDocFromServer(fs.doc(snapshot.ref, 'chunks', String(i)));
       return part.data()?.data.toUint8Array() ?? new Uint8Array();
@@ -388,6 +460,19 @@ export async function connect(onChange, onStatus, classics = []) {
       } finally { switching = false; }
       await onChange();
       await sync();
+    },
+    async migrateDriveMedia() {
+      if(!driveEnabled||!uid||switching)throw Error('Autorise cet appareil pour transférer les médias.');
+      await sync();
+      if(!ready)throw Error('Bibliothèque non synchronisée.');
+      const candidates=(await entries()).filter(row=>row.key.startsWith('r:')&&!row.pending&&row.value?.media?.length&&row.value.mediaStorage!=='drive-v1');
+      if(!candidates.length)return 'Aucun ancien média à transférer.';
+      const supported=candidates.filter(row=>row.value.media.every(m=>DRIVE_MIME.test(m.type)&&m.blob.size>0&&m.blob.size<=DRIVE_MAX));
+      for(const row of supported)await stage([[row.key,row.value,row.operation??row.revision??null]]);
+      await sync();
+      const ids=new Set(supported.map(row=>row.key));
+      const remaining=(await entries()).filter(row=>ids.has(row.key)&&(row.pending||row.value?.mediaStorage!=='drive-v1')).length;
+      return (supported.length-remaining)+' recette(s) transférée(s). '+remaining+' en attente. '+(candidates.length-supported.length)+' conservée(s) dans Firebase (format ou taille non accepté).';
     },
     async testDrive() {
       if (!uid || switching || config.projectId !== 'le-grimoire-des-seguis') throw Error('Connecte-toi au Grimoire familial.');

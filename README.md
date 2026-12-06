@@ -16,7 +16,7 @@ Depuis le Grimoire installé sur l’appareil qui contient déjà les recettes, 
 
 Les modifications hors ligne restent dans une base locale propre à chaque compte et repartent au retour d’Internet. En cas de conflit, la section **Famille** permet de choisir quelle version conserver. Une suppression synchronisée est enregistrée comme une révision, ce qui empêche une ancienne copie de réapparaître pendant la migration normale.
 
-Firestore permet de synchroniser au total **6 Mio de photos et vidéos par recette**, dans les limites du forfait Spark. Au-delà, la recette et ses médias restent sur l’appareil avec une indication dans la liste des modifications en attente. L’export JSON inclut les fichiers de taille supérieure. Les sauvegardes peuvent contenir des données familiales et se conservent en privé.
+Les nouveaux médias sont envoyés à la passerelle Google Drive privée, avec une référence vérifiée dans Firestore. Chaque fichier est limité à **8 Mio** et aux formats JPEG, PNG, WebP, GIF, HEIC/HEIF, AVIF, MP4, WebM ou QuickTime. La passerelle doit autoriser le compte Firebase invité. L'envoi et la relecture sont vérifiés avant de retirer les anciens fragments Firestore. Les recettes anciennes restent lisibles. Dans Appareil et synchronisation, le bouton Transférer les anciens médias vers Drive migre les recettes compatibles ; mettre à jour tous les appareils avant de le lancer. Les fichiers refusés restent en attente ou dans leur stockage Firestore historique. Les exports JSON contiennent les médias récupérés en local. Les fichiers Drive ne sont pas supprimés automatiquement lors de la suppression d'une recette, pour ne pas effacer de fichiers partagés ou en cours de synchronisation. Les sauvegardes restent privées.
 
 ## Déploiement et vérification
 
