@@ -32,7 +32,7 @@ Le test ci-dessous utilise des documents et des comptes fictifs dans le projet d
 npx firebase-tools emulators:exec --only firestore --project demo-grimoire "node tests/firestore.mjs"
 ```
 
-Le test navigateur utilise deux sessions Chrome indépendantes et les émulateurs Firestore et Authentication. Installe `playwright-core` dans l’environnement de test et indique le chemin de Chrome dans `GRIMOIRE_CHROME`.
+Le test navigateur utilise deux sessions Chrome indépendantes (PC et écran tactile mobile), les émulateurs Firestore et Authentication et une passerelle Drive simulée. Il vérifie les références Firestore, les cinq profils, la galerie et la reprise après une erreur de téléchargement. Installe `playwright-core` dans l’environnement de test et indique le chemin de Chrome dans `GRIMOIRE_CHROME`.
 
 ```sh
 npx firebase-tools emulators:exec --only auth,firestore --project demo-grimoire "node tests/browser.mjs"

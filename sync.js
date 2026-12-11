@@ -59,25 +59,39 @@ async function packDrive(client,key,value) {
   for(const item of recipe.media) {
     const bytes=new Uint8Array(await item.blob.arrayBuffer());
     const sha256=await digest(bytes);
-    const uploaded=await authenticatedDrive(client,{action:'upload',recette,nom:item.name||'media',mime:item.type,base64:encodeBase64(bytes)});
+    if (item.driveFolder === recette && item.sha256 === sha256 &&
+        DRIVE_ID.test(item.driveId) && item.driveId.startsWith(sha256 + '_')) {
+      references.push({name:item.name,type:item.type,size:bytes.length,driveId:item.driveId,sha256});
+      localMedia.push(item);
+      continue;
+    }
+    const base64 = encodeBase64(bytes);
+    const uploaded=await authenticatedDrive(client,{action:'upload',recette,nom:item.name||'media',mime:item.type,base64});
     if(typeof uploaded.media!=='string'||!DRIVE_ID.test(uploaded.media)||!uploaded.media.startsWith(sha256+'_')||uploaded.taille!==bytes.length) throw Error('Enregistrement Drive non validé : '+item.name);
     const downloaded=await authenticatedDrive(client,{action:'download',recette,media:uploaded.media});
-    if(downloaded.mime!==item.type||typeof downloaded.base64!=='string'||downloaded.base64!==encodeBase64(bytes)) throw Error('Vérification Drive impossible : '+item.name);
+    if(downloaded.mime!==item.type||downloaded.base64!==base64) throw Error('Vérification Drive impossible : '+item.name);
     references.push({name:item.name,type:item.type,size:bytes.length,driveId:uploaded.media,sha256});
-    localMedia.push({name:item.name,type:item.type,blob:item.blob});
+    localMedia.push({name:item.name,type:item.type,blob:item.blob,driveFolder:recette,driveId:uploaded.media,sha256});
   }
   return {json:checkedJson({...recipe,mediaStorage:'drive-v1',media:references}),chunks:[],storedValue:{...recipe,mediaStorage:'drive-v1',media:localMedia}};
 }
-async function unpackDrive(client,key,value) {
+async function unpackDrive(client,key,value,cachedMedia) {
   if(!Array.isArray(value.media)||typeof value.name!=='string'||!Number.isFinite(value.servings)||value.servings<1||!Array.isArray(value.ingredients)||!value.ingredients.every(i=>['name','quantity','unit'].every(k=>typeof i?.[k]==='string'))) throw Error('Recette distante invalide.');
   const recette=await driveFolder(key),media=[];
   for(const item of value.media) {
     if(typeof item.name!=='string'||!DRIVE_MIME.test(item.type)||!Number.isSafeInteger(item.size)||item.size<1||item.size>DRIVE_MAX||!DRIVE_ID.test(item.driveId)||!(/^[a-f0-9]{64}$/).test(item.sha256)||!item.driveId.startsWith(item.sha256+'_')) throw Error('Référence de média Drive invalide.');
+    const cached = cachedMedia.find(candidate => candidate.driveFolder === recette &&
+      candidate.driveId === item.driveId && candidate.sha256 === item.sha256 &&
+      candidate.type === item.type && candidate.blob.size === item.size);
+    if (cached) {
+      media.push({...cached,name:item.name});
+      continue;
+    }
     const result=await authenticatedDrive(client,{action:'download',recette,media:item.driveId});
     if(result.mime!==item.type||typeof result.base64!=='string'||result.base64.length>Math.ceil(DRIVE_MAX/3)*4) throw Error('Média Drive invalide.');
     const bytes=Uint8Array.from(atob(result.base64),c=>c.charCodeAt(0));
     if(bytes.length!==item.size||await digest(bytes)!==item.sha256) throw Error('Média Drive incomplet ou modifié.');
-    media.push({name:item.name,type:item.type,blob:new Blob([bytes],{type:item.type})});
+    media.push({name:item.name,type:item.type,blob:new Blob([bytes],{type:item.type}),driveFolder:recette,driveId:item.driveId,sha256:item.sha256});
   }
   return {...value,id:key.slice(2),media};
 }
@@ -274,13 +288,13 @@ export async function connect(onChange, onStatus, classics = []) {
     });
   }
 
-  async function decode(client, snapshot, key) {
+  async function decode(client, snapshot, key, cachedMedia = []) {
     const { fs } = client;
     const record = snapshot.data();
     const payload = JSON.parse(record.payload);
     if(key.startsWith('r:') && payload?.mediaStorage==='drive-v1'){
       if(record.chunks!==0) throw Error('Stockage média distant incohérent.');
-      const value=await unpackDrive(client,key,payload);
+      const value=await unpackDrive(client,key,payload,cachedMedia);
       const latest=await fs.getDocFromServer(snapshot.ref);
       if(latest.data()?.revision!==record.revision)throw Error('Médias en cours de modification.');
       return {key,revision:record.revision,value};
@@ -298,6 +312,7 @@ export async function connect(onChange, onStatus, classics = []) {
 
   async function pull(client, owner) {
     const { fs, cloud } = client;
+    const failures = [];
     const cached = new Map((await entries()).map(row => [row.key, row]));
     for (const [scope, id] of [['shared', 'family'], ['personal', owner]]) {
       const collection = fs.collection(cloud, scope, id, 'records');
@@ -305,6 +320,7 @@ export async function connect(onChange, onStatus, classics = []) {
       const query = cursor ? fs.query(collection, fs.where('updatedAt', '>=', cursor)) : collection;
       const snapshot = await fs.getDocsFromServer(query);
       let next = cursor;
+      let failed = false;
       for (const document of snapshot.docs) {
         const time = document.data().updatedAt;
         if (time && (!next || time.valueOf() > next.valueOf())) next = time;
@@ -314,11 +330,17 @@ export async function connect(onChange, onStatus, classics = []) {
         const key = kind + ':' + decodeURIComponent(match[2]);
         const local = cached.get(key);
         if (local?.pending || (local?.revision ?? 0) >= document.data().revision) continue;
-        const row = await decode(client, document, key);
-        await mutate(key, latest => !latest?.pending && (latest?.revision ?? 0) < row.revision ? row : null);
+        try {
+          const row = await decode(client, document, key, local?.value?.media);
+          await mutate(key, latest => !latest?.pending && (latest?.revision ?? 0) < row.revision ? row : null);
+        } catch (error) {
+          failed = true;
+          failures.push(error.message);
+        }
       }
-      if (next) cursors.set(scope, next);
+      if (next && !failed) cursors.set(scope, next);
     }
+    return failures;
   }
 
   function stopListeners() {
@@ -366,12 +388,12 @@ export async function connect(onChange, onStatus, classics = []) {
           ? { ...latest, error: error.message } : null);
       }
     }
-    await pull(client, owner);
+    let failures = await pull(client, owner);
     // Initialisation non destructive : un document existant, même supprimé
     // (payload null), n'est jamais remplacé par une recette de départ.
     const known = new Set((await entries()).map(row => row.key));
     const defaults = classics.filter(recipe => !known.has('r:' + recipe.id));
-    if (defaults.length) {
+    if (defaults.length && !failures.length) {
       const { fs, cloud } = client;
       const candidates = await Promise.all(defaults.map(async ({favorite, ...recipe}) => ({
         ref: refFor(client, 'r:' + recipe.id, owner),
@@ -387,11 +409,14 @@ export async function connect(onChange, onStatus, classics = []) {
           });
         }
       });
-      await pull(client, owner);
+      failures = await pull(client, owner);
     }
-    ready = true;
+    ready = !failures.length;
     const pending = (await entries()).filter(row => row.pending);
-    onStatus(pending.length ? pending.length + ' modification(s) en attente.' : 'Bibliothèque synchronisée.');
+    const status = [];
+    if (pending.length) status.push(pending.length + ' modification(s) en attente.');
+    if (failures.length) status.push(failures.length + ' contenu(s) à retélécharger. ' + failures[0]);
+    onStatus(status.join(' ') || 'Bibliothèque synchronisée.');
   }
 
   function sync() {
