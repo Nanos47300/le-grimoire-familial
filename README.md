@@ -20,6 +20,14 @@ Les nouveaux médias sont envoyés à la passerelle Google Drive privée, avec u
 
 ## Déploiement et vérification
 
+Pour publier l’application sur le site Firebase Hosting existant, depuis la racine du dépôt, avec un compte autorisé sur le projet.
+
+```sh
+firebase deploy --only hosting --project le-grimoire-des-seguis
+```
+
+Le site configuré est `legrimoiresegui`. Les fichiers de test et les journaux sont exclus du déploiement. Les illustrations WebP et les recettes de boulangerie sont incluses dans le cache hors connexion.
+
 Déployer les règles et les index uniquement sur le nouveau projet du Grimoire. Vérifier la connexion et les autorisations avant de migrer des recettes. Les données de l’ancien projet ne sont pas transférées automatiquement ; les sauvegarder et les importer si nécessaire.
 
 ```sh
