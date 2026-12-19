@@ -1,4 +1,4 @@
-const CACHE='grimoire-shell-v13';
+const CACHE='grimoire-shell-v14';
 const ASSETS=['./','./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png','./boulangerie.js','./photos/blanquette-de-veau.webp','./photos/chili-con-carne.webp','./photos/crepes.webp','./photos/gateau-au-yaourt.webp','./photos/gratin-dauphinois.webp','./photos/hachis-parmentier.webp','./photos/lasagnes.webp','./photos/pain-complet.webp','./photos/pain-de-campagne.webp','./photos/pate-a-pizza.webp','./photos/pate-fraiche.webp','./photos/pizza-margherita.webp','./photos/quiche-lorraine.webp','./photos/ratatouille.webp','./photos/spaghettis-tomate.webp','./photos/tagliatelles-fraiches.webp','./sync.js','./firebase-config.js'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('grimoire-shell-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
