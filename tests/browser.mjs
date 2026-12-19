@@ -50,7 +50,7 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result));
     return;
   }
-  if (!['index.html', 'sw.js', 'sync.js', 'firebase-config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'].includes(file)) {
+  if (!['index.html', 'sw.js', 'sync.js', 'boulangerie.js', 'firebase-config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'].includes(file) && !/^photos\/[a-z0-9-]+\.webp$/.test(file)) {
     res.writeHead(404).end();
     return;
   }
@@ -67,7 +67,7 @@ const server = createServer(async (req, res) => {
   }
   if (file === 'firebase-config.js') content = 'export default ' + JSON.stringify({ projectId: project, apiKey: 'test' });
   const type = file.endsWith('.js') ? 'text/javascript' : file.endsWith('.html') ? 'text/html' :
-    file.endsWith('.png') ? 'image/png' : 'application/manifest+json';
+    file.endsWith('.png') ? 'image/png' : file.endsWith('.webp') ? 'image/webp' : 'application/manifest+json';
   res.writeHead(200, { 'Content-Type': type + (type.startsWith('text/') ? '; charset=utf-8' : '') }).end(content);
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
